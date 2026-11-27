@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+.DS_Store
+# configurations extracted for manual inspection
+extracted/
+
+# real configurations are not published
+samples/*
+!samples/README.md

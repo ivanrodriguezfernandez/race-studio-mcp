@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "race-studio-3": {
+      "command": "/Users/ivanrodriguez/develop/race/.venv/bin/rs3mcp",
+      "args": [],
+      "env": {
+        "RS3_CONFIG_DIR": "/Users/ivanrodriguez/develop/race/samples"
+      }
+    }
+  }
+}
