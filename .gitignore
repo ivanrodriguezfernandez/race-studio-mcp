@@ -22,3 +22,6 @@ vm/.vagrant/
 packer_cache/
 vm/cache/
 vm/.packer-plugins/
+
+# local Claude Code registration (machine-specific paths; see README)
+.mcp.json

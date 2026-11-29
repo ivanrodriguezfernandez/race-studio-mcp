@@ -1,13 +1,14 @@
 """MCP server for AiM Race Studio 3 configurations.
 
-Environment variables:
-    RS3_CONFIG_DIR  folders to search for configurations (.zconf2 files or cfg_* folders),
-                    separated by ':'. Default: ./samples
+Where it looks for configurations (.zconf2 files and Race Studio 3 cfg_* folders):
+- RS3_CONFIG_DIR, if set: folders separated by the OS path separator (';' on Windows, ':' elsewhere)
+- otherwise ./samples and, on Windows, Race Studio 3's own folder (<install dir>\\user\\cfgs)
 """
 
 from __future__ import annotations
 
 import os
+import sys
 import zipfile
 from pathlib import Path
 
@@ -20,8 +21,9 @@ mcp = MCPServer(
     "race-studio-3",
     instructions=(
         "Tools for reading AiM dash/logger configurations (Race Studio 3). "
-        "Start with list_configs and get_summary. The `config` parameter accepts a path to a "
-        ".zconf2, an RS3 cfg_* folder, or just the file name if it is in RS3_CONFIG_DIR. "
+        "Start with list_configs and get_summary. list_configs finds the configurations of the "
+        "local Race Studio 3 installation (Windows) and those in RS3_CONFIG_DIR. The `config` "
+        "parameter accepts a path to a .zconf2, an RS3 cfg_* folder, or a path from list_configs. "
         "Output was checked against Race Studio 3.85.18 with a real configuration imported. "
         "Condition thresholds are in the channel's internal units, which can differ from its "
         "display unit (Ext_Battery: thresholds in mV, shown as V in Race Studio 3). "
@@ -31,9 +33,48 @@ mcp = MCPServer(
 )
 
 
+def _rs3_cfgs_dirs() -> list[Path]:
+    """Race Studio 3's own configuration folders on Windows: <install dir>\\user\\cfgs."""
+    if sys.platform != "win32":
+        return []
+    import winreg
+
+    locations = []
+    uninstall = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, uninstall, 0, winreg.KEY_READ | view)
+        except OSError:
+            continue
+        with root:
+            for i in range(winreg.QueryInfoKey(root)[0]):
+                try:
+                    with winreg.OpenKey(root, winreg.EnumKey(root, i)) as app:
+                        name = winreg.QueryValueEx(app, "DisplayName")[0]
+                        if name.replace(" ", "").lower().startswith("racestudio3"):
+                            locations.append(winreg.QueryValueEx(app, "InstallLocation")[0])
+                except OSError:
+                    continue
+    locations.append(r"C:\AIM_SPORT\RaceStudio3")  # default install folder
+    dirs: list[Path] = []
+    for location in locations:
+        cfgs = Path(location) / "user" / "cfgs"
+        if cfgs.is_dir() and cfgs not in dirs:
+            dirs.append(cfgs)
+    return dirs
+
+
 def _dirs() -> list[Path]:
-    raw = os.environ.get("RS3_CONFIG_DIR") or str(Path.cwd() / "samples")
-    return [Path(d).expanduser() for d in raw.split(":") if d]
+    if raw := os.environ.get("RS3_CONFIG_DIR"):
+        return [Path(d).expanduser() for d in raw.split(os.pathsep) if d]
+    return [Path.cwd() / "samples", *_rs3_cfgs_dirs()]
+
+
+def _stamp(p: Path) -> float:
+    """Modification time; for a cfg_* folder the newest file in it (Race Studio 3 edits files in place)."""
+    if p.is_dir():
+        return max((f.stat().st_mtime for f in p.rglob("*") if f.is_file()), default=p.stat().st_mtime)
+    return p.stat().st_mtime
 
 
 _cache: dict[tuple[str, float], Config] = {}
@@ -56,7 +97,7 @@ def _resolve(config: str | None) -> Path:
 
 def _load(config: str | None) -> Config:
     p = _resolve(config)
-    key = (str(p.resolve()), p.stat().st_mtime)
+    key = (str(p.resolve()), _stamp(p))
     if key not in _cache:
         try:
             _cache[key] = Config.open(p)
@@ -77,13 +118,17 @@ def _find_configs() -> list[Path]:
 
 @mcp.tool()
 def list_configs() -> list[dict]:
-    """List available Race Studio 3 configurations (.zconf2 files and cfg_* folders)."""
+    """List available configurations: those of the local Race Studio 3 installation (its "All
+    Configurations" list, on Windows) plus .zconf2 files and cfg_* folders in RS3_CONFIG_DIR."""
     out = []
     for p in _find_configs():
         try:
             c = _load(str(p))
-            out.append({"config": str(p), "name": c.cfg.get("Name"), "device": c.device.get("Type"),
-                        "last_modified": c.cfg.get("LastModDate")})
+            item = {"config": str(p), "name": c.cfg.get("Name"), "device": c.device.get("Type"),
+                    "last_modified": c.cfg.get("LastModDate")}
+            if c.cfg.get("Trashed") == "1":
+                item["in_trash"] = True  # in Race Studio 3's Trash
+            out.append(item)
         except Exception as e:  # noqa: BLE001 - one broken config must not hide the others
             out.append({"config": str(p), "error": str(e)})
     return out
