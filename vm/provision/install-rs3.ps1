@@ -36,6 +36,8 @@ if ($hash -ne $Sha256.ToUpper()) {
 # the installer looks.
 if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
     $setup = Join-Path $env:TEMP 'rs3-setup'
+    # /extract silently does nothing unless the target directory already exists
+    New-Item -ItemType Directory -Path $setup -Force | Out-Null
     Start-Process -FilePath $installer -ArgumentList "/extract:`"$setup`"" -Wait
     $vcredist = Get-ChildItem $setup -Recurse -Filter 'VC_redist.x64.exe' | Select-Object -First 1
     if (-not $vcredist) { throw "VC_redist.x64.exe not found in the extracted installer ($setup)" }
@@ -61,7 +63,8 @@ if (-not $p.WaitForExit(30 * 60 * 1000)) {
 if ($p.ExitCode -notin 0, 3010) {
     throw "Installer failed with exit code $($p.ExitCode)"
 }
-Remove-Item $installer
+# Best effort: Windows Installer can keep the bootstrapper open for a while after setup ends
+Remove-Item $installer -ErrorAction SilentlyContinue
 
 $rs3 = Get-RaceStudio
 if (-not $rs3) { throw 'Installer finished but Race Studio 3 is not registered as installed' }

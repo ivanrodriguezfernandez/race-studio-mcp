@@ -32,14 +32,21 @@ Step by step:
 |---|---|
 | `make iso` | Opens Microsoft's download page, waits for the ISO in `~/Downloads`, verifies Microsoft's published SHA-256 and moves it to `iso/` |
 | `make plugin` | Builds the Packer UTM plugin from a pinned commit (the latest release does not support UTM 5) |
-| `make box` | Builds `boxes/windows11-arm64.box` (about an hour, unattended) |
-| `vagrant up` | Creates the VM, installs Race Studio 3 and copies `../samples` to `Documents\RS3 samples` |
+| `make box` | Builds `boxes/windows11-arm64.box` (about 20 min on an M2 Pro, unattended; 11 GB) |
+| `vagrant up` | Creates the VM, installs Race Studio 3 and copies `../samples` to `Documents\RS3 samples` (about 10 min) |
 | `make destroy` / `make clean` | Delete the VM / also the box and build artifacts |
 
 Nothing large is committed: the ISO, the box, downloaded installers and the plugin build are in `.gitignore`.
 
 On the first build macOS asks to let the terminal control UTM: allow it. A UTM window shows the
 installation; leave it alone (Packer types the "press any key to boot" keystroke over VNC).
+
+If `vagrant up` stops with `UTM got an error: Connection is invalid. (-609)` right after "Booting VM",
+run it again: UTM sometimes drops an AppleScript call while it is starting the VM.
+
+To see what a build is doing, `scripts/vnc-screenshot.py <port> out.png` saves the VM console (the VNC
+port is in the Packer log: "Found available VNC port"). Add `PACKER_FLAGS=-on-error=abort` to `make box`
+to keep a failed build VM for inspection.
 
 ## Using the VM
 
@@ -52,6 +59,7 @@ installation; leave it alone (Packer types the "press any key to boot" keystroke
 | What | Where |
 |---|---|
 | Windows ISO name and SHA-256 | `Makefile` (`ISO_NAME`, `ISO_SHA256`) |
+| UTM guest tools (VirtIO drivers) and SHA-256 | `Makefile` (`GUEST_TOOLS_*`) |
 | Packer UTM plugin commit | `Makefile` (`PLUGIN_COMMIT`) |
 | Race Studio 3 installer URL and SHA-256 | `Vagrantfile` |
 
@@ -61,3 +69,17 @@ the SHA-256 of every language). New Race Studio 3 releases are listed at
 
 The VM uses the well-known `vagrant`/`vagrant` credentials and WinRM over HTTP. It is only reachable
 from the Mac (UTM port forwarding to localhost), but do not expose those ports.
+
+## Windows on ARM notes
+
+Things that differ from a regular x64 Windows install, and how this setup handles them:
+
+- **Answer file.** The UTM guest tools ISO carries its own `Autounattend.xml`; if attached during setup,
+  Windows may use it instead of ours. Only the guest tools installer is put on our answer disc.
+- **Race Studio 3 setup fails with 1603.** Its installer checks for the VC++ 2015-2022 x64 runtime under
+  `HKLM\SOFTWARE\Microsoft\DevDiv\VC\Servicing\14.0\RuntimeMinimum`, but on ARM64 the runtime registers as
+  `14.0\Runtime_arm64`. `provision/install-rs3.ps1` installs the runtime bundled with Race Studio 3 and
+  registers it under the key the installer looks for.
+- **Windows Update** is disabled (`NoAutoUpdate` policy) so the box does not depend on whatever Microsoft
+  published on build day and the VM does not reboot in the middle of a session. Update manually if needed.
+- **Language.** English UI, Spanish keyboard (`Autounattend.xml`).
