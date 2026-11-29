@@ -35,7 +35,10 @@ BOX_SRC := $(wildcard packer/*.pkr.hcl packer/*.template packer/answer/* packer/
 .PHONY: up iso plugin box provision destroy clean
 
 up: $(BOX)
-	vagrant up
+	# vagrant_utm 0.2.1 often fails right after "Booting VM" with "UTM got an error: Connection is
+	# invalid (-609)" (UTM drops an AppleScript call while starting the VM). A second run picks up
+	# the running VM and carries on with provisioning.
+	vagrant up || vagrant up
 
 iso: $(ISO)
 
