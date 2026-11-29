@@ -2,6 +2,10 @@
 
 A reproducible Windows 11 ARM64 virtual machine with AiM Race Studio 3, for Apple Silicon Macs.
 
+This is the development and validation environment: it lets the MCP server be checked against Race Studio 3,
+and its Windows install tested, without a Windows PC. End users run the server on their own Windows PC with
+Race Studio 3 (see the [main README](../README.md)).
+
 - **Packer** builds a Vagrant box from the official Windows ISO, fully unattended
   ([packer-plugin-utm](https://github.com/naveenrajm7/packer-plugin-utm)).
 - **Vagrant** creates the VM on [UTM](https://mac.getutm.app/) and installs a pinned Race Studio 3 release
