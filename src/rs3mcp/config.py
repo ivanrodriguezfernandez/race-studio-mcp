@@ -10,6 +10,7 @@ unverified ones are returned raw (e.g. ``op9``).
 
 from __future__ import annotations
 
+import re
 import zipfile
 from functools import cached_property
 from pathlib import Path, PurePosixPath
@@ -18,6 +19,9 @@ from . import cff
 from .xmlnode import Node, parse
 
 XML_SUFFIXES = (".xml", ".aimcfg", ".aimdev2")
+
+# Features that bring channels from an ECU or CAN device (their protocol files are encrypted)
+STREAM_FEATURE = re.compile(r"^(CAN\d(V2)?|KLine\d|RS232_\d) Stream$")
 
 # Feature.TypeCode / Canale.ChTipoFeatCont -> channel source
 # (filled in from the device's actual features; this is the fallback)
@@ -31,6 +35,27 @@ COND_OPS = {"1": ">", "2": "<", "5": "=", "6": "between"}
 
 # RelazOperator between conditions
 REL_OPS = {"1": "AND", "2": "OR"}
+
+# LedAlarm.LEDVisMode (verified in Race Studio 3's alarm editor)
+LED_MODES = {"0": "continuously", "1": "slow blinking", "2": "fast blinking"}
+
+# ShiftLights GConfParam.ShiftLightsUseMode (verified: 0 = "Use as gear shift lights")
+SHIFT_LIGHT_USE = {"0": "gear shift lights"}
+
+EVENT_DRIVEN = 4294967295  # 0xFFFFFFFF in sampling fields: "auto (event)" in Race Studio 3
+
+# Alarm outputs: (feature, element class)
+ALARM_SOURCES = (
+    ("Triggered LEDs", "LedAlarm"),
+    ("Triggered Msgs", "TextAlarm"),
+    ("Triggered PopupMsgs", "PopupTextAlarm"),
+    ("Triggered Display Measures", "ClrMeasAlarm"),
+)
+
+
+def _norm(name: str) -> str:
+    """Alarm triggers refer to math channels by name, sometimes with spaces instead of underscores."""
+    return name.replace(" ", "_").lower()
 
 
 def colorref(value: str) -> str:
@@ -48,6 +73,40 @@ def _num(value: str) -> int | float | str:
     except ValueError:
         return value
     return int(f) if f.is_integer() else f
+
+
+def _frequency_hz(period_us: str) -> int | float | str | None:
+    """Channel sampling period in microseconds (Canale.IuS) -> Hz, as Race Studio 3 shows it."""
+    try:
+        period = int(period_us)
+    except ValueError:
+        return None
+    if period in (0, EVENT_DRIVEN):
+        return "event"
+    hz = 1_000_000 / period
+    return int(hz) if hz.is_integer() else round(hz, 3)
+
+
+def _signal_bytes(start_bit: int, length: int, flags: str) -> tuple[str, str | None]:
+    """Byte span and byte order of a CAN output signal.
+
+    With CFlg=0 (shown as "HL", big-endian, in Race Studio 3) sBit points at the least
+    significant byte, which is the last one: a 32-bit signal with sBit=24 covers bytes 0-3.
+    """
+    n = max(1, length // 8)
+    if n == 1:
+        return str(start_bit // 8), None
+    if flags == "0":
+        last = start_bit // 8
+        return f"{last - n + 1}-{last}", "big-endian (HL)"
+    first = start_bit // 8
+    return f"{first}-{first + n - 1}", f"unverified (CFlg={flags})"
+
+
+def _display_label(node: Node) -> str | None:
+    """Custom label shown by Race Studio 3 / the dash, when it differs from the channel name."""
+    label = node.get("LabelLongName")
+    return label if label and label != node.get("LongName").replace("_", " ") else None
 
 
 class Config:
@@ -134,6 +193,26 @@ class Config:
         lst = self.cfg.child("ChannelsList")
         return lst.childs("Canale") if lst else []
 
+    @cached_property
+    def _referenced_stream_channels(self) -> dict[str, Node]:
+        """ECU/CAN stream channels mentioned by other features but missing from the channel list.
+
+        Exports from Race Studio 3.85 leave the stream channels out of the .aimcfg channel list
+        (they live only in the encrypted stream files); alarms, displays and CAN output still name
+        the ones they use.
+        """
+        listed = {ch.get("LongName") for ch in self._channels_raw}
+        stream_codes = {f["type_code"] for t, f in self.features.items() if STREAM_FEATURE.match(t)}
+        refs: dict[str, Node] = {}
+        for f in self.files:
+            if not f.endswith(XML_SUFFIXES):
+                continue
+            for n in self.xml(f).iter():
+                name = n.get("LongName")
+                if name and name not in listed and n.get("ChTipoFeatCont") in stream_codes:
+                    refs.setdefault(name, n)
+        return refs
+
     # ---------------------------------------------------------------- queries
     def summary(self) -> dict:
         c = self.cfg
@@ -145,6 +224,14 @@ class Config:
         by_source: dict[str, int] = {}
         for ch in self.channels():
             by_source[ch["source"]] = by_source.get(ch["source"], 0) + 1
+        warnings = []
+        if refs := self._referenced_stream_channels:
+            sources = sorted({self._feature_names.get(r.get("ChTipoFeatCont"), "?") for r in refs.values()})
+            warnings.append(
+                f"The channel list of this file leaves out the {', '.join(sources)} channels (Race Studio 3.85 "
+                f"exports keep them only in the encrypted stream files). get_channels includes the {len(refs)} "
+                "that alarms, displays or CAN output refer to, marked listed=false; the rest are not readable."
+            )
         return {
             "name": c.get("Name"),
             "notes": c.get("Notes").replace("\r\n", "\n"),
@@ -158,6 +245,7 @@ class Config:
                 t if f["readable"] else f"{t} (encrypted, not readable)"
                 for t, f in self.features.items() if f["selected"]
             ],
+            **({"warnings": warnings} if warnings else {}),
         }
 
     def channels(self, source: str | None = None) -> list[dict]:
@@ -168,13 +256,21 @@ class Config:
                 continue
             sens = ch.child("SENS")
             conv = ch.child("CANUserConv")
-            unit = (conv.get("dvOutUnit") if conv else "") or (sens.get("UIB") if sens else "")
+            # UIV is the unit Race Studio 3 displays; the others are fallbacks for older files
+            unit = (ch.get("UIV").strip()
+                    or (conv.get("dvOutUnit") if conv else "")
+                    or (sens.get("UIB") if sens else ""))
             item = {
                 "id": int(ch.get("CfgChId") or 0),
                 "name": ch.get("LongName"),
                 "short_name": ch.get("ShortName"),
+            }
+            if label := _display_label(ch):
+                item["label"] = label
+            item |= {
                 "source": src,
                 "unit": unit,
+                "frequency_hz": _frequency_hz(ch.get("IuS")),
                 "enabled": ch.get("ChAbil") == "1",
                 "logged": ch.get("ChMemo") == "1",
                 "decimals": _num(ch.get("NumDec")),
@@ -189,6 +285,14 @@ class Config:
                     "bit_length": int(canp.get("bLen") or 0),
                 }
             out.append(item)
+        for name, ref in self._referenced_stream_channels.items():
+            src = self._feature_names.get(ref.get("ChTipoFeatCont"), ref.get("ChTipoFeatCont"))
+            if source and source.lower() not in src.lower():
+                continue
+            item = {"id": int(ref.get("CfgChId") or 0), "name": name, "short_name": ref.get("ShortName")}
+            if label := _display_label(ref):
+                item["label"] = label
+            out.append(item | {"source": src, "listed": False})
         return out
 
     # --- math channels
@@ -258,19 +362,39 @@ class Config:
                 stack.append((f"{wrap(a)} {op} {wrap(b)}", p))
         return " ".join(e for e, _ in stack)
 
+    @staticmethod
+    def _is_linear(desc: Node) -> bool:
+        """True for 'CH * a + b' formulas, the only kind Race Studio 3's editor shows faithfully."""
+        items = desc.childs("MathOpItem")
+        channels = sum(i.get("MathOpItemType") == "2" for i in items)
+        constants = sum(i.get("MathOpItemType") == "3" for i in items)
+        return len(items) <= 5 and channels == 1 and constants <= 2
+
+    def _alarm_trigger_names(self) -> set[str]:
+        names = set()
+        for ftype, cls in ALARM_SOURCES:
+            if (g := self.feature_xml(ftype)):
+                names |= {_norm(a.get("MCDescr")) for a in g.iter(cls)}
+        return names
+
     def math_channels(self) -> list[dict]:
+        """Computed channels. Race Studio 3 shows each type in a different place:
+        formula -> "Math Channels" tab, multistate -> "Icons Manager" (icon states),
+        condition -> the alarm that uses it ("Shift Lights and Alarms")."""
+        alarm_triggers = self._alarm_trigger_names()
         out = []
         for ch in self._channels_raw:
             if self._feature_names.get(ch.get("ChTipoFeatCont")) != "MathChannels":
                 continue
             item: dict = {"id": int(ch.get("CfgChId") or 0), "name": ch.get("LongName"), "short_name": ch.get("ShortName")}
+            if label := _display_label(ch):
+                item["label"] = label
             rel = ch.child("RelazMultiStato")
             desc = ch.child("MathOpDesc")
             if rel and rel.child("MapRelazBoolMultiStato") and rel.child("MapRelazBoolMultiStato").children:
                 statuses = {
                     s.get("StatusKey"): s for s in (rel.child("MapDatiSingleStatus") or Node("x")).childs("DatiSingleStatus")
                 }
-                item["type"] = "multistate" if rel.get("IsTrueMS") == "1" else "condition"
                 states = []
                 for r in rel.child("MapRelazBoolMultiStato").children:
                     st = statuses.get(r.get("MapKeyRelaz"))
@@ -280,12 +404,35 @@ class Config:
                         "when": self._rel_text(r) if r.cls != "RelazCondizBool" or len(r.children[0].children) != 1
                         else self._cond_text(r.children[0].children[0]),
                     })
-                item["states"] = states
-                if item["type"] == "condition" and len(states) == 1:
-                    item["description"] = f"{states[0]['value']} when {states[0]['when']}, else 0"
+                if rel.get("IsTrueMS") == "1":
+                    # Verified against the compiled formula (.cff, operator o61) and Race Studio 3's
+                    # "priority" arrow: the first entry is the fallback, then the first state whose
+                    # condition holds wins.
+                    item["type"] = "multistate"
+                    item["rs3_tab"] = "Icons Manager"
+                    if states and states[0]["when"] in ("always", "never"):
+                        default, *states = states
+                        item["default"] = None if default["when"] == "never" else default["value"]
+                    item["states"] = states
+                    item["evaluation"] = "first state whose condition holds wins, otherwise the default"
+                else:
+                    item["type"] = "condition"
+                    used = _norm(ch.get("LongName")) in alarm_triggers
+                    item["rs3_tab"] = "Shift Lights and Alarms" if used else "internal"
+                    item["states"] = states
+                    if len(states) == 1:
+                        item["description"] = f"{states[0]['value']} when {states[0]['when']}, else 0"
             elif desc and desc.children:
                 item["type"] = "formula"
+                item["rs3_tab"] = "Math Channels"
                 item["description"] = f"{ch.get('LongName')} = {self._formula_text(desc)}"
+                item["unit"] = ch.get("UIV").strip()
+                item["frequency_hz"] = _frequency_hz(ch.get("IuS"))
+                if not self._is_linear(desc):
+                    item["warning"] = (
+                        "Not a linear correction. Race Studio 3's editor shows it as 'Linear Correction' "
+                        "with only the first two coefficients; saving it from there would replace this formula."
+                    )
             else:
                 item["type"] = "internal"
             out.append(item)
@@ -293,38 +440,46 @@ class Config:
 
     # --- alarms
     def alarms(self) -> list[dict]:
-        norm = lambda x: x.replace(" ", "_").lower()
-        math = {norm(m["name"]): m for m in self.math_channels()}
+        """Alarms as Race Studio 3's "Shift Lights and Alarms" tab shows them: one entry per
+        triggering condition with all its outputs, highest priority first."""
+        math = {_norm(m["name"]): m for m in self.math_channels()}
+        alarms: dict[str, dict] = {}
 
-        def trigger(n: Node) -> dict:
+        def alarm(n: Node) -> dict:
             name = n.get("MCDescr")
-            m = math.get(norm(name), {})
-            return {
-                "enabled": n.get("AlarmAbilitato") == "1",
-                "trigger": name,
+            m = math.get(_norm(name), {})
+            a = alarms.setdefault(_norm(name), {
+                "name": m.get("label") or name.replace("_", " "),
+                "trigger": m.get("name", name),
                 "condition": m.get("description") or m.get("states"),
-                "priority": int(n.get("AlarmPriority") or 0),
-            }
+                "enabled": False,
+                "priority": 0,
+                "outputs": [],
+            })
+            a["enabled"] |= n.get("AlarmAbilitato") == "1"
+            a["priority"] = max(a["priority"], int(n.get("AlarmPriority") or 0))
+            return a
 
-        out = []
         if (g := self.feature_xml("Triggered LEDs")):
-            for a in g.iter("LedAlarm"):
-                out.append({"type": "led", **trigger(a), "led": int(a.get("LEDNum") or 0),
-                            "color": colorref(a.get("LEDColor")), "visual_mode": a.get("LEDVisMode")})
+            for n in g.iter("LedAlarm"):
+                mode = n.get("LEDVisMode")
+                alarm(n)["outputs"].append({"type": "led", "led": int(n.get("LEDNum") or 0),
+                                            "color": colorref(n.get("LEDColor")), "mode": LED_MODES.get(mode, mode)})
         if (g := self.feature_xml("Triggered Msgs")):
-            for a in g.iter("TextAlarm"):
-                out.append({"type": "message", **trigger(a), "text": a.get("AlarmText"),
-                            "text_color": colorref(a.get("TextColor")), "background_color": colorref(a.get("TextBkgColor"))})
+            for n in g.iter("TextAlarm"):
+                alarm(n)["outputs"].append({"type": "message", "text": n.get("AlarmText"),
+                                            "text_color": colorref(n.get("TextColor")),
+                                            "background_color": colorref(n.get("TextBkgColor"))})
         if (g := self.feature_xml("Triggered PopupMsgs")):
-            for a in g.iter("PopupTextAlarm"):
-                out.append({"type": "popup", **trigger(a), "text": a.get("AlarmText"),
-                            "duration_s": _num(a.get("PopupTextDuration")),
-                            "background_color": colorref(a.get("TextBkgColor"))})
+            for n in g.iter("PopupTextAlarm"):
+                alarm(n)["outputs"].append({"type": "popup", "text": n.get("AlarmText"),
+                                            "duration_s": _num(n.get("PopupTextDuration")),
+                                            "background_color": colorref(n.get("TextBkgColor"))})
         if (g := self.feature_xml("Triggered Display Measures")):
-            for a in g.iter("ClrMeasAlarm"):
-                out.append({"type": "display_color", **trigger(a), "colored_channel": a.get("ClrMeasChName"),
-                            "color": colorref(a.get("ClrMeasColor"))})
-        return out
+            for n in g.iter("ClrMeasAlarm"):
+                alarm(n)["outputs"].append({"type": "display_color", "channel": n.get("ClrMeasChName"),
+                                            "color": colorref(n.get("ClrMeasColor"))})
+        return sorted(alarms.values(), key=lambda a: -a["priority"])
 
     # --- shift lights
     def shift_lights(self) -> dict:
@@ -341,8 +496,10 @@ class Config:
             lists.append({"list": i + 1, "leds": leds,
                           "rpm_range": [_num(lst.get("ElSLLimCustMinY")), _num(lst.get("ElSLLimCustMaxY"))]})
         blink = [_num(b.get("SLSogliaOn")) for b in g.iter("SLAllBlink")]
+        use = g.get("ShiftLightsUseMode")
         return {
-            "rpm_channel": rpm.get("CHID") if rpm else "",
+            "use": SHIFT_LIGHT_USE.get(use, f"mode {use}"),
+            "rpm_channel": (rpm.get("LongName") or rpm.get("CHID")) if rpm else "",
             "lists": lists,
             "all_blink_rpm": blink[0] if blink else None,
         }
@@ -358,26 +515,27 @@ class Config:
                 continue
             bus = g.child("BusConfiguration")
             frames: dict[str, list] = {}
-            dlc: dict[str, int | float | str] = {}
+            info: dict[str, dict] = {}
             for meta in g.iter("MetaCanale"):
                 for c in meta.iter("Canale"):
                     canp = c.child("CANP")
                     if not canp:
                         continue
-                    dlc[canp.get("CID")] = _num(canp.get("DLC"))
-                    frames.setdefault(canp.get("CID"), []).append({
-                        "channel": c.get("LongName"),
-                        "start_bit": int(canp.get("sBit") or 0),
-                        "bit_length": int(canp.get("bLen") or 0),
-                        "flags": canp.get("CFlg"),
-                        "enabled": meta.get("Enabled", "1") == "1",
-                    })
+                    start, length = int(canp.get("sBit") or 0), int(canp.get("bLen") or 0)
+                    span, order = _signal_bytes(start, length, canp.get("CFlg"))
+                    # In CAN Output, IuS is the transmit rate in Hz (Race Studio 3 shows "[10 Hz]")
+                    info.setdefault(canp.get("CID"), {"dlc": _num(canp.get("DLC")), "frequency_hz": _num(c.get("IuS"))})
+                    signal = {"channel": c.get("LongName"), "bytes": span}
+                    if order:
+                        signal["byte_order"] = order
+                    signal |= {"start_bit": start, "bit_length": length, "enabled": meta.get("Enabled", "1") == "1"}
+                    frames.setdefault(canp.get("CID"), []).append(signal)
             out.append({
                 "feature": ftype,
                 "bitrate": _num(bus.get("bitrate")) if bus else None,
                 "termination_120ohm": g.get("R120abil") == "1",
                 "frames": [
-                    {"id": cid, "dlc": dlc[cid], "signals": sorted(sigs, key=lambda s: s["start_bit"])}
+                    {"id": cid, **info[cid], "signals": sorted(sigs, key=lambda s: int(s["bytes"].split("-")[0]))}
                     for cid, sigs in sorted(frames.items(), key=lambda kv: int(kv[0], 16))
                 ],
             })
@@ -400,7 +558,11 @@ class Config:
                     "size": [_num(mk.get("WIDTH")), _num(mk.get("HEIGHT"))],
                 }
                 if ax and ax.get("lnm"):
-                    w["channel"] = ax.get("lnm")
+                    # lnm is the label shown on screen; (fid, idf) identifies the channel
+                    ch = self._channel_by_fid.get((ax.get("fid"), ax.get("idf")))
+                    w["channel"] = ch.get("LongName") if ch else ax.get("lnm")
+                    if ch and ax.get("lnm") != ch.get("LongName").replace("_", " "):
+                        w["label"] = ax.get("lnm")
                     w["unit"] = ax.get("UDM")
                 texts = [l.get("TEXT") for l in mk.childs("Label") if l.get("TEXT")]
                 if texts:
@@ -410,13 +572,30 @@ class Config:
                     w["icons"] = icons
                 widgets.append(w)
             out.append({"page": pg.get("PAGE_NAME"), "order": _num(pg.get("ORDINE")), "widgets": widgets})
-        return out
+        return sorted(out, key=lambda p: (not isinstance(p["order"], int), p["order"]))
+
+    @cached_property
+    def _channel_by_fid(self) -> dict[tuple[str, str], Node]:
+        return {(ch.get("FID"), ch.get("IDFis")): ch for ch in self._channels_raw}
 
     def parameters(self) -> dict:
         g = self.feature_xml("ParametersNoRec")
         if not g:
             return {}
-        return {k: v for k, v in g.props.items() if k not in ("CONF_NAME", "DATE_TIME")}
+        raw = {k: v for k, v in g.props.items() if k not in ("CONF_NAME", "DATE_TIME")}
+        seconds = lambda ms: _num(str(int(ms) / 1000))
+        out: dict = {}
+        # Verified against Race Studio 3's "Parameters" tab (Lap Detection)
+        if raw.get("LapTimeShowing", "").isdigit():
+            out["hold_lap_time_s"] = seconds(raw["LapTimeShowing"])
+        if "BeaconDetGps" in raw:
+            out["lap_detection"] = "GPS beacon" if raw["BeaconDetGps"] == "1" else "CAN optical beacon"
+        if raw.get("BeaconDetGpsTh", "").isdigit():
+            out["gps_track_width_m"] = seconds(raw["BeaconDetGpsTh"])  # stored in mm
+        if raw.get("BeaconDetTrigTh", "").isdigit():
+            out["optical_beacon_ignore_s"] = seconds(raw["BeaconDetTrigTh"])
+        out["raw"] = raw
+        return out
 
     def preview_png(self, large: bool = True) -> bytes | None:
         name = "_preview.png" if large else "preview.png"
@@ -480,8 +659,7 @@ class Config:
         return {
             "channels": {c["name"]: c for c in self.channels()},
             "math_channels": {m["name"]: m for m in self.math_channels()},
-            "alarms": {f"{a['type']}:{a['trigger']}:{a.get('text') or a.get('led') or a.get('colored_channel')}": a
-                       for a in self.alarms()},
+            "alarms": {a["trigger"]: a for a in self.alarms()},
             "shift_lights": {"config": self.shift_lights()},
             "can_output": {f"{o['feature']}:{t['id']}": t for o in self.can_outputs() for t in o["frames"]}
                           | {o["feature"]: {k: v for k, v in o.items() if k != "frames"} for o in self.can_outputs()},

@@ -1,7 +1,8 @@
 # Race Studio 3 configuration format (`.zconf2`)
 
-Notes inferred by analyzing a real configuration (RS3 3.83.20, MXS 1.2 Strada).
-Anything marked **unverified** is a reasonable hypothesis still to be confirmed in RS3.
+Notes inferred by analyzing a real configuration (RS3 3.83.20, MXS 1.2 Strada), then checked by importing it
+into Race Studio 3.85.18 and comparing every tab with what this project reports (**verified in RS3** below).
+Anything marked **unverified** is a reasonable hypothesis still to be confirmed.
 
 ## Container
 
@@ -61,14 +62,36 @@ or checksum; we need to see whether RS3 validates them when importing an edited 
 ## Channels (`.aimcfg` → `ChannelsList/Canale`)
 
 The `.aimcfg` holds the full channel list (201 in the sample) with:
-- `LongName`, `ShortName`, `CHID`, `CfgChId` (internal id)
-- `SENS`: sensor, unit (`UIB`), range
+- `LongName` (Race Studio 3 shows it with spaces), `ShortName`, `CHID`, `CfgChId` (internal id)
+- `LabelLongName`: custom label shown on the dash when it differs, e.g. `ECU_ECT` labelled "H2O TEMP"
+- `UIV`: display unit (rpm, km/h, C, %, mV...) (**verified in RS3**; `SENS.UIB` is not the display unit)
+- `IuS`: sampling period in µs, so 1,000,000 / `IuS` = Hz; `4294967295` = event driven, "auto (event)"
+  (**verified in RS3**)
+- `ChAbil`: enabled (RPM and FuelUsed are unticked in RS3 and have `ChAbil=0`)
+- `SENS`: sensor, range
 - `CANP` (CAN channels): `CID` frame id, `sBit` start bit, `bLen` length in bits
 - Math channels: `RelazMultiStato` (conditions) or `MathOpDesc` (formula)
 
-Even though the ECU protocol is encrypted, its channels (name, CAN id, bits) can be read here.
+Even though the ECU protocol is encrypted, its channels (name, CAN id, bits) can be read here. The protocol
+name itself only exists inside the encrypted `.xc1`: Race Studio 3 shows "HONDATA - KPRO4_CAN (ver. 02.00.03)
+500 Kbit/sec" (ECU Stream) and "CANART - TPMS 12 ruedas 1 Mbit/sec" (CAN2 Stream) for the sample.
+
+Race Studio 3's "Channels" tab lists one row per meta-channel of `channels.ch.xml` (10 physical inputs plus
+virtual groups such as GPS); the other channels of a group are not listed. Its "Total channels: 195" does not
+match any simple count of the `.aimcfg` flags (201 channels, 193 enabled, 169 logged) (**unexplained**).
 
 ## Math channels
+
+Every computed channel is stored the same way, but Race Studio 3 shows them in different places
+(**verified in RS3**):
+
+| Kind | Stored as | Race Studio 3 |
+|---|---|---|
+| Formula | `MathOpDesc` | "Math Channels" tab |
+| Condition | `RelazMultiStato`, `IsTrueMS=0` | inside the alarm that uses it ("Shift Lights and Alarms") |
+| Multistate | `RelazMultiStato`, `IsTrueMS=1` | "Icons Manager" (one icon image per state) |
+
+The "Status Variables" tab (user-defined status variables) is empty for the sample.
 
 ### Formulas (`MathOpDesc`)
 A list of `MathOpItem` in **reverse Polish notation**:
@@ -76,7 +99,14 @@ A list of `MathOpItem` in **reverse Polish notation**:
 - `MathOpItemType=3`: constant (`MathOpItemCostante`)
 - `MathOpItemType=1`: operator (`MathOpItemOperaz`): `5` = `+`, `7` = `*` (verified); others not yet identified
 
-Example: `ECU_ANALOG2, 0.0025, *, -1.25, +` → `Oil_Press = ECU_ANALOG2 * 0.0025 - 1.25`.
+Example: `ECU_ANALOG2, 0.0025, *, -1.25, +` → `Oil_Press = ECU_ANALOG2 * 0.0025 - 1.25`
+(Race Studio 3: "Linear Correction", multiplier 0.0025, offset -1.25 (**verified in RS3**)).
+
+**Race Studio 3's editor only understands `CH * a + b`.** The sample's `Oil_Temp` and `Fuel_L` are 7th and 5th
+degree polynomials (thermistor and fuel tank curves). The compiled formula sent to the dash (`mchs.cff`,
+`forml=c-0.819307;g...;c0.001;o7;o7;c12.7987;o5;...`) is the full polynomial, but the editor shows them as
+"Linear Correction" with the first two coefficients (multiplier -0.81930, offset 0.001). Opening one of them and
+saving from the editor would most likely replace the polynomial. `get_math_channels` adds a `warning` to them.
 
 ### Conditions (`RelazMultiStato`)
 A tree of relations:
@@ -87,24 +117,46 @@ A tree of relations:
 - `Formula`: the same condition in compiled form (`g` = channel, `c` = constant, `o40` `>`, `o42` `<`, `o30` AND, `o58` time filter)
 
 Output states live in `MapDatiSingleStatus/DatiSingleStatus` (`StatusKey` ↔ the relation's `MapKeyRelaz`).
-With `IsTrueMS=1` the channel is multistate (**unverified**: the last matching condition wins).
 
-Thresholds are in the channel's internal units (e.g. `Ext_Battery` in mV).
+With `IsTrueMS=1` the channel is multistate. The first relation is the fallback (`CondAlwaysTrue`: its value;
+`CondAlwaysFalse`: no image, "Else Show" empty in RS3), and among the others **the first whose condition holds
+wins**. Verified two ways: Race Studio 3's icon editor lists the states in that order under a "priority" arrow
+pointing up, and the compiled formula lists the same pairs in reverse order before operator `o61`
+(`c0;c0; <between> ;c1; <below> ;c2; <above> ;c3;nop4;o61` for `Alternator_St`), i.e. last-true-wins there.
+
+Thresholds are in the channel's internal units, which may differ from its display unit: `Ext_Battery`
+conditions compare against `12900` (mV) while Race Studio 3 shows 12.9 V. No field found that tells the scale.
 
 ## Alarms
 
-Each alarm references the math channel that triggers it by name (`MCDescr`) and id (`MCIdf`):
-- `LedAlarm`: `LEDNum`, `LEDColor`, `LEDVisMode` (**unverified**: 0 steady, 1/2 blinking)
-- `TextAlarm` / `PopupTextAlarm`: `AlarmText`, colors, duration
-- `ClrMeasAlarm`: colors the `ClrMeasChName` channel on screen
+Each alarm references the math channel that triggers it by name (`MCDescr`) and id (`MCIdf`). Race Studio 3
+shows one alarm per condition with all its actions, ordered by `AlarmPriority` (highest first) (**verified in RS3**):
+- `LedAlarm`: `LEDNum`, `LEDColor`, `LEDVisMode`: `0` continuously, `1` slow blinking, `2` fast blinking
+  (**verified in RS3**)
+- `TextAlarm` / `PopupTextAlarm`: `AlarmText`, colors, popup duration ("Popup Message timed ... for 5 sec")
+- `ClrMeasAlarm`: colors the `ClrMeasChName` value on screen ("Display Measure")
 
 Colors are Windows `COLORREF` values in decimal (`0x00BBGGRR`): `255` = red, `65280` = green.
 
 ## CAN Output
 
 `MetaCanale/ElencoCanaliMetaCanale/Canale/CANP`: `CID` (frame id), `DLC`, `sBit`, `bLen`, `IdAdrLen` (11 or 29
-bits), `CFlg` (**unverified**: byte order or signedness flags). `BusConfiguration.bitrate` and `R120abil`
-(120 Ω termination).
+bits), `CFlg`. `BusConfiguration.bitrate` and `R120abil` (120 Ω termination). (**verified in RS3**:)
+- `CFlg=0` is shown as "HL" (big-endian). For those signals `sBit` is the bit of the least significant byte,
+  i.e. the last one: Latitude `sBit=24, bLen=32` occupies bytes 0-3, Longitude `sBit=56, bLen=32` bytes 4-7.
+  Other `CFlg` values are not present in the sample (**unverified**).
+- `Canale.IuS` here is the transmit rate in Hz (`10` → "[10 Hz]"), unlike `IuS` in the channel list.
+
+## Parameters (`ParametersNoRec`)
+
+Race Studio 3's "Parameters" tab, Lap Detection (**verified in RS3**): `LapTimeShowing` (ms, "Hold lap time for
+8 sec"), `BeaconDetGps=1` → GPS Beacon, `BeaconDetGpsTh` (mm; 10000 shown as "Track Width 33 ft"),
+`BeaconDetTrigTh` (ms, CAN optical beacon "Ignore additional lap signal for").
+
+## Shift lights
+
+`ShiftLightsUseMode=0` is "Use as gear shift lights" (vs. "Use for predictive time"); `ElencoShiftLights` holds
+the rpm and color of each LED (**verified in RS3**).
 
 ## `.cff` files (compiled)
 

@@ -22,9 +22,11 @@ mcp = MCPServer(
         "Tools for reading AiM dash/logger configurations (Race Studio 3). "
         "Start with list_configs and get_summary. The `config` parameter accepts a path to a "
         ".zconf2, an RS3 cfg_* folder, or just the file name if it is in RS3_CONFIG_DIR. "
-        "Thresholds are shown in the channel's internal units (e.g. Ext_Battery in mV). "
+        "Output was checked against Race Studio 3.85.18 with a real configuration imported. "
+        "Condition thresholds are in the channel's internal units, which can differ from its "
+        "display unit (Ext_Battery: thresholds in mV, shown as V in Race Studio 3). "
         "ECU channels (CAN1/CAN2 Stream) come from an encrypted protocol: their names and CAN "
-        "IDs are known, but not the full protocol."
+        "IDs are known, but not the protocol name (Race Studio 3 shows it in the ECU Stream tab)."
     ),
 )
 
@@ -96,9 +98,11 @@ def get_summary(config: str | None = None) -> dict:
 
 @mcp.tool()
 def get_channels(config: str | None = None, source: str | None = None, query: str | None = None) -> list[dict]:
-    """Configuration channels. `source` filters by origin: 'Channels' (the logger's own inputs:
-    GPS, analog, battery), 'CAN1 Stream' (ECU), 'CAN2 Stream' (sensors on the second CAN bus),
-    'MathChannels'. `query` filters by name."""
+    """Configuration channels with display unit, sampling frequency (Hz, or "event") and, when
+    set, the custom `label` shown on the dash. `source` filters by origin: 'Channels' (the
+    logger's own inputs: GPS, analog, battery), 'CAN1 Stream' (ECU, "ECU Stream" tab in Race
+    Studio 3), 'CAN2 Stream' (sensors on the second CAN bus), 'MathChannels'. `query` filters
+    by name."""
     chs = _load(config).channels(source)
     if query:
         q = query.lower()
@@ -108,8 +112,11 @@ def get_channels(config: str | None = None, source: str | None = None, query: st
 
 @mcp.tool()
 def get_math_channels(config: str | None = None, name: str | None = None) -> list[dict]:
-    """Math channels (computed channels) with a human-readable definition: conditions
-    (1 when...), multistate (value depending on conditions) or formulas."""
+    """Computed channels with a human-readable definition. `type` and `rs3_tab` say where Race
+    Studio 3 shows them: 'formula' ("Math Channels" tab; a `warning` flags formulas its editor
+    cannot show faithfully), 'condition' (the condition of an alarm, "Shift Lights and Alarms";
+    1 when true, else 0) and 'multistate' (icon states, "Icons Manager": the first state whose
+    condition holds wins, otherwise `default`)."""
     ms = _load(config).math_channels()
     if name:
         ms = [m for m in ms if name.lower() in m["name"].lower()]
@@ -118,8 +125,10 @@ def get_math_channels(config: str | None = None, name: str | None = None) -> lis
 
 @mcp.tool()
 def get_alarms(config: str | None = None) -> list[dict]:
-    """All alarms: LEDs, text messages, popups and on-screen value color changes, with the
-    math channel that triggers each one and its condition."""
+    """Alarms as Race Studio 3's "Shift Lights and Alarms" tab lists them, highest priority
+    first: each has its triggering condition and its outputs (LED with color and mode
+    continuously/slow blinking/fast blinking, text message, timed popup, color of a value
+    on screen)."""
     return _load(config).alarms()
 
 
@@ -132,19 +141,21 @@ def get_shift_lights(config: str | None = None) -> dict:
 @mcp.tool()
 def get_can_output(config: str | None = None) -> list[dict]:
     """Frames the dash transmits on CAN (CAN Output): bitrate, 120 ohm termination, and for
-    each ID its signals with start bit and length."""
+    each ID its transmit rate and signals with their bytes and byte order ("HL" = big-endian)."""
     return _load(config).can_outputs()
 
 
 @mcp.tool()
 def get_pages(config: str | None = None) -> list[dict]:
-    """Dash display pages and their widgets (channel shown, position, texts, icons)."""
+    """Dash display pages in order, with their widgets (channel shown and its on-screen label,
+    position, texts, icons)."""
     return _load(config).pages()
 
 
 @mcp.tool()
 def get_parameters(config: str | None = None) -> dict:
-    """General parameters (GPS lap detection, lap time display duration...)."""
+    """General parameters ("Parameters" tab): lap detection method, GPS track width, how long
+    the lap time is held on screen. `raw` has the untranslated values."""
     return _load(config).parameters()
 
 
