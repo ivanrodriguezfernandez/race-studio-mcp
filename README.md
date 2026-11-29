@@ -50,6 +50,6 @@ This writes a `.mcp.json` in the project; Claude Code picks the server up when o
 
 - [x] Phase 0: format analyzed
 - [x] Phase 1: read-only MCP
-- [ ] Phase 2: Windows VM with Race Studio 3 (validate imports)
+- [ ] Phase 2: Windows VM with Race Studio 3 (validate imports), in progress: see [vm/](vm/README.md)
 - [ ] Phase 3: editing configurations
 - [ ] Phase 4: session data (`.xrk`)

@@ -1,0 +1,35 @@
+# Windows 11 ARM64 VM with AiM Race Studio 3, running on UTM.
+#
+#   make box      # once: builds the base box from the Windows ISO with Packer
+#   vagrant up    # creates the VM and installs Race Studio 3
+#
+# Requires the vagrant_utm plugin: vagrant plugin install vagrant_utm
+
+# Pinned Race Studio 3 release (https://www.aim-sportline.com/docs/racestudio3/html/release/download-release.html)
+RS3_INSTALLER_URL = "https://www.aim-sportline.com/aim-software-betas/Software/Applications/WebUpdater/release/" \
+                    "RaceStudio3-64_38518_000000_000000_20261123_103859.exe"
+RS3_INSTALLER_SHA256 = "06beb7c361dcf0527c9a1894a6051d6948f59a718c3fdf208f373fe2053e76ee"
+
+Vagrant.configure("2") do |config|
+  config.vm.box = "rs3/windows11-arm64"
+  config.vm.box_url = "file://#{File.expand_path("boxes/windows11-arm64.box", __dir__)}"
+
+  # VirtFS (the UTM default) does not work on Windows; configurations are copied with
+  # the "samples" provisioner below or `vagrant upload`
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+
+  config.vm.provider "utm" do |u|
+    u.name = "Race Studio 3"
+    u.cpus = 2
+    u.memory = 4096
+    u.check_guest_additions = false
+  end
+
+  config.vm.provision "rs3", type: "shell", privileged: true,
+                             path: "provision/install-rs3.ps1",
+                             args: [RS3_INSTALLER_URL, RS3_INSTALLER_SHA256]
+
+  config.vm.provision "samples", type: "file",
+                                 source: File.expand_path("../samples", __dir__),
+                                 destination: "C:/Users/vagrant/Documents/RS3 samples"
+end

@@ -12,3 +12,13 @@ extracted/
 # real configurations are not published
 samples/*
 !samples/README.md
+
+# Windows ISO and VM build artifacts are never committed
+vm/iso/
+vm/output-*/
+vm/boxes/
+vm/.vagrant/
+.vagrant/
+packer_cache/
+vm/cache/
+vm/.packer-plugins/
