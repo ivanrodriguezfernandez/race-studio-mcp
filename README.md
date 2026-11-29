@@ -51,6 +51,6 @@ This writes a `.mcp.json` in the project; Claude Code picks the server up when o
 - [x] Phase 0: format analyzed
 - [x] Phase 1: read-only MCP
 - [x] Phase 2: reproducible Windows 11 ARM VM with Race Studio 3 (see [vm/](vm/README.md))
-- [ ] Phase 2b: import a `.zconf2` in Race Studio 3 and check it matches what the MCP reports
+- [x] Phase 2b: import a `.zconf2` in Race Studio 3 and check it matches what the MCP reports (see `docs/zconf2-format.md`, "verified in RS3")
 - [ ] Phase 3: editing configurations
 - [ ] Phase 4: session data (`.xrk`)
