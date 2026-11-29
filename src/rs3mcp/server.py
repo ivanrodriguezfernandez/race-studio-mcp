@@ -1,6 +1,9 @@
 """MCP server for AiM Race Studio 3 configurations.
 
+Usage: rs3mcp [FOLDER ...]
+
 Where it looks for configurations (.zconf2 files and Race Studio 3 cfg_* folders):
+- the FOLDER arguments, if any (e.g. folders picked in Claude Desktop's extension settings)
 - RS3_CONFIG_DIR, if set: folders separated by the OS path separator (';' on Windows, ':' elsewhere)
 - otherwise ./samples and, on Windows, Race Studio 3's own folder (<install dir>\\user\\cfgs)
 """
@@ -15,10 +18,12 @@ from pathlib import Path
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import __version__
 from .config import Config, diff
 
 mcp = MCPServer(
     "race-studio-3",
+    version=__version__,
     instructions=(
         "Tools for reading AiM dash/logger configurations (Race Studio 3). "
         "Start with list_configs and get_summary. list_configs finds the configurations of the "
@@ -64,10 +69,15 @@ def _rs3_cfgs_dirs() -> list[Path]:
     return dirs
 
 
+_extra_dirs: list[Path] = []  # FOLDER arguments
+
+
 def _dirs() -> list[Path]:
     if raw := os.environ.get("RS3_CONFIG_DIR"):
-        return [Path(d).expanduser() for d in raw.split(os.pathsep) if d]
-    return [Path.cwd() / "samples", *_rs3_cfgs_dirs()]
+        base = [Path(d).expanduser() for d in raw.split(os.pathsep) if d]
+    else:
+        base = [Path.cwd() / "samples", *_rs3_cfgs_dirs()]
+    return [*_extra_dirs, *(d for d in base if d not in _extra_dirs)]
 
 
 def _stamp(p: Path) -> float:
@@ -251,6 +261,12 @@ def check_cff(config: str | None = None) -> list[dict]:
 
 
 def main() -> None:
+    args = sys.argv[1:]
+    if args[:1] in (["--version"], ["-V"]):
+        print(f"rs3mcp {__version__}")
+        return
+    # Skip empty or unsubstituted values: a host may pass "${user_config...}" when nothing was picked
+    _extra_dirs.extend(Path(a).expanduser() for a in args if a.strip() and not a.startswith("${"))
     mcp.run()
 
 

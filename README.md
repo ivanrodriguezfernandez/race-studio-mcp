@@ -23,68 +23,70 @@ It reads configurations only; it does not change them or talk to the device.
 - Windows 10 or 11 with [Race Studio 3](https://www.aim-sportline.com/docs/racestudio3/html/release/download-release.html)
 - [Claude Desktop](https://claude.ai/download) or [Claude Code](https://claude.com/claude-code)
 
-## Install
+## Install in Claude Desktop (recommended)
+
+1. Download `race-studio-mcp-<version>.mcpb` from the
+   [latest release](https://github.com/ivanrodriguezfernandez/race-studio-mcp/releases/latest).
+2. Double-click it (or drag it onto Claude Desktop's *Settings → Extensions*) and click *Install*.
+
+That's it: Claude Desktop installs Python and everything else the first time it starts the extension, which
+takes a minute. Race Studio 3's configurations are found automatically. In the extension settings you can
+also pick folders where you keep exported `.zconf2` files.
+
+To update, install the `.mcpb` of a newer release the same way.
+
+## Install manually (Claude Code, or without the extension)
 
 In PowerShell:
 
 ```powershell
-# uv installs Python and the server for you (https://docs.astral.sh/uv/)
+# uv installs Python and the server (https://docs.astral.sh/uv/)
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 
-# open a new PowerShell window, then:
-uv tool install https://github.com/ivanrodriguezfernandez/race-studio-mcp/archive/refs/heads/main.zip
+# open a new PowerShell window, then (pick the version from the releases page):
+uv tool install https://github.com/ivanrodriguezfernandez/race-studio-mcp/archive/refs/tags/v0.2.0.zip
 ```
 
-This installs `rs3mcp.exe` in `%USERPROFILE%\.local\bin`.
+This installs `rs3mcp.exe` in `%USERPROFILE%\.local\bin`. To update, run the same command with the newer
+version and `--reinstall`.
 
-On **Windows on ARM** (Snapdragon laptops) add `--python cpython-3.13-windows-x86_64-none` to the
-`uv tool install` command: one of the dependencies has no ARM64 build, and Windows runs x64 Python fine.
+Claude Code:
 
-To update, run the same `uv tool install` command with `--reinstall --refresh`.
+```powershell
+claude mcp add race-studio-3 -- "$env:USERPROFILE\.local\bin\rs3mcp.exe"
+```
 
-### Connect it to Claude Desktop
-
-In Claude Desktop open *Settings → Developer → Edit Config* (`%APPDATA%\Claude\claude_desktop_config.json`),
-add the server and restart Claude Desktop:
+Claude Desktop without the extension: *Settings → Developer → Edit Config*
+(`%APPDATA%\Claude\claude_desktop_config.json`), then restart Claude Desktop:
 
 ```json
 {
   "mcpServers": {
     "race-studio-3": {
-      "command": "C:\\Users\\YOUR_USER\\.local\\bin\\rs3mcp.exe"
+      "command": "C:\\Users\\YOUR_USER\\.local\\bin\\rs3mcp.exe",
+      "args": ["C:\\Users\\YOUR_USER\\Documents\\AiM"]
     }
   }
 }
 ```
 
-### Connect it to Claude Code
-
-```powershell
-claude mcp add race-studio-3 -- "$env:USERPROFILE\.local\bin\rs3mcp.exe"
-```
+`args` is optional: folders with exported `.zconf2` files, searched in addition to Race Studio 3's own.
 
 ## Where it finds configurations
 
 - **Race Studio 3's own configurations**, found automatically: everything in its *All Configurations* list
   (`C:\AIM_SPORT\RaceStudio3\user\cfgs` in a default install). Configurations in Race Studio 3's Trash are
   marked as such.
-- **Exported `.zconf2` files** in the folders listed in the `RS3_CONFIG_DIR` environment variable (several
-  separated by `;`). Setting it replaces the automatic search, so include Race Studio 3's folder if you want both:
-
-  ```json
-  "race-studio-3": {
-    "command": "C:\\Users\\YOUR_USER\\.local\\bin\\rs3mcp.exe",
-    "env": { "RS3_CONFIG_DIR": "C:\\Users\\YOUR_USER\\Documents\\AiM;C:\\AIM_SPORT\\RaceStudio3\\user\\cfgs" }
-  }
-  ```
-
+- **Folders you choose** with exported `.zconf2` files: in the extension settings, or as arguments of
+  `rs3mcp.exe` (see above). The `RS3_CONFIG_DIR` environment variable (folders separated by `;`) replaces
+  the automatic search instead.
 - Or just give Claude the full path of a `.zconf2` file.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `list_configs` | Configurations found (Race Studio 3 and `RS3_CONFIG_DIR`) |
+| `list_configs` | Configurations found (Race Studio 3 and the chosen folders) |
 | `get_summary` | Name, notes, device, version history, channels per source, warnings |
 | `get_channels` | Channels with display unit, sampling frequency, enabled flag, custom dash label and CAN ids |
 | `get_math_channels` | Computed channels as readable text: formulas, alarm conditions and multistate icon states |
@@ -145,10 +147,20 @@ uv run pytest      # most tests need a sample configuration in samples/ (not pub
 
 To run the server from a checkout (any OS): `claude mcp add race-studio-3 -- uv run --directory <checkout> rs3mcp`.
 
+### Releasing
+
+1. Bump `version` in `pyproject.toml` and `packaging/mcpb/manifest.json` (a test checks they match), run
+   `uv sync` and add the changes to [CHANGELOG.md](CHANGELOG.md).
+2. `python3 packaging/build_mcpb.py` builds `dist/race-studio-mcp-<version>.mcpb` (needs Node.js for the
+   official `mcpb` packer). The extension uses the MCPB `uv` runtime: it ships the source and `uv.lock`, and
+   Claude Desktop installs Python and the locked dependencies.
+3. Commit, tag `v<version>`, push, and create the GitHub release with the `.mcpb` attached:
+   `gh release create v<version> dist/race-studio-mcp-<version>.mcpb --notes-file <notes>`.
+
 ## Status
 
 - [x] Read-only MCP server
 - [x] Output checked against Race Studio 3
-- [x] Windows install tested (in the validation VM)
+- [x] Windows install and Claude Desktop extension tested (in the validation VM)
 - [ ] Editing configurations
 - [ ] Session data (`.xrk`)

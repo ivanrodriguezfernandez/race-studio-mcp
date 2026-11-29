@@ -1,0 +1,61 @@
+{
+  "manifest_version": "0.4",
+  "name": "race-studio-mcp",
+  "display_name": "Race Studio 3 configurations",
+  "version": "0.2.0",
+  "description": "Ask Claude about your AiM dash and logger configurations from Race Studio 3: channels, alarms, shift lights, CAN output and displays.",
+  "long_description": "Reads the configurations of your Race Studio 3 installation (found automatically) and exported `.zconf2` files, so Claude can explain and compare them: which alarms the dash has and what triggers them, the CAN frames it sends, shift light rpm, display pages and more. Read only: it never changes a configuration or talks to the device. Not affiliated with AiM Tech.",
+  "author": {
+    "name": "Iván Rodríguez",
+    "url": "https://github.com/ivanrodriguezfernandez"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ivanrodriguezfernandez/race-studio-mcp"
+  },
+  "homepage": "https://github.com/ivanrodriguezfernandez/race-studio-mcp",
+  "documentation": "https://github.com/ivanrodriguezfernandez/race-studio-mcp#readme",
+  "support": "https://github.com/ivanrodriguezfernandez/race-studio-mcp/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "uv",
+    "entry_point": "src/rs3mcp/server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--no-dev", "--directory", "${__dirname}", "rs3mcp", "${user_config.config_folders}"]
+    }
+  },
+  "user_config": {
+    "config_folders": {
+      "type": "directory",
+      "title": "Folders with exported configurations",
+      "description": "Optional: folders with .zconf2 files. Race Studio 3's own configurations are found automatically.",
+      "multiple": true,
+      "required": false
+    }
+  },
+  "tools": [
+    { "name": "list_configs", "description": "Configurations found in Race Studio 3 and the chosen folders" },
+    { "name": "get_summary", "description": "Name, notes, device, version history and channels per source" },
+    { "name": "get_channels", "description": "Channels with unit, sampling frequency, enabled flag, dash label and CAN ids" },
+    { "name": "get_math_channels", "description": "Formulas, alarm conditions and multistate icon states as readable text" },
+    { "name": "get_alarms", "description": "Alarms with their condition, priority and outputs (LEDs, messages, popups, colors)" },
+    { "name": "get_shift_lights", "description": "rpm and color of each shift light LED" },
+    { "name": "get_can_output", "description": "CAN frames sent by the dash, with the bytes and byte order of each signal" },
+    { "name": "get_pages", "description": "Display pages and the channel shown by each widget" },
+    { "name": "get_parameters", "description": "Lap detection settings" },
+    { "name": "get_preview", "description": "Image of the main display page" },
+    { "name": "compare_configs", "description": "Differences between two configurations" },
+    { "name": "search", "description": "Search any value in the configuration files" },
+    { "name": "list_files", "description": "Files inside a configuration" },
+    { "name": "get_raw_xml", "description": "Raw content of a configuration file" },
+    { "name": "check_cff", "description": "Integrity of the files compiled for the dash" }
+  ],
+  "compatibility": {
+    "platforms": ["win32"],
+    "runtimes": {
+      "python": ">=3.11"
+    }
+  },
+  "keywords": ["aim", "race studio", "motorsport", "data logger", "dash", "racing"]
+}

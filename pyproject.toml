@@ -1,6 +1,6 @@
 [project]
 name = "rs3mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server for reading and analyzing AiM Race Studio 3 configurations (.zconf2)"
 readme = "README.md"
 requires-python = ">=3.11"

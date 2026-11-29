@@ -60,6 +60,10 @@ to keep a failed build VM for inspection.
 - Copy more files in: `vagrant upload <file> "C:/Users/vagrant/Documents/RS3 samples/"`.
 - Run commands: `vagrant winrm -c "Get-ChildItem 'C:/Users/vagrant/Documents/RS3 samples'"`.
 - Drive Race Studio 3 from the Mac (screenshots, clicks, text): [tools/](tools/README.md).
+- To test the MCP server here, use an x64 Python: this VM is Windows on ARM and one dependency
+  (`cryptography`) has no ARM64 build, while end users run regular x64 Windows. For example
+  `uv tool install --python cpython-3.13-windows-x86_64-none <release zip>`, or set
+  `UV_PYTHON=cpython-3.13-windows-x86_64-none` before running the `.mcpb`'s `uv run` command.
 
 Configurations from `../samples` can be imported from Race Studio 3's configuration page (Import):
 
