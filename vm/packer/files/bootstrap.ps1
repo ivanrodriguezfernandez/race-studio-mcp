@@ -5,6 +5,13 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Start-Transcript -Path C:\Windows\Temp\bootstrap.log -Append
 
+# No automatic Windows Update. Set before the network driver exists: otherwise updates download
+# right away and install on the next reboot (slow, and the box would depend on whatever
+# Microsoft published that day), and later they would reboot the VM in the middle of a session.
+$wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+New-Item -Path $wu -Force | Out-Null
+New-ItemProperty -Path $wu -Name NoAutoUpdate -Value 1 -PropertyType DWord -Force | Out-Null
+
 $tools = Get-PSDrive -PSProvider FileSystem |
     ForEach-Object { Get-ChildItem -Path $_.Root -Filter 'utm-guest-tools-*.exe' -ErrorAction SilentlyContinue } |
     Select-Object -First 1

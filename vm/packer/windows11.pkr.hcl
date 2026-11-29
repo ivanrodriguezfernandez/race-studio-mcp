@@ -41,15 +41,9 @@ variable "box_output" {
   default = "../boxes/windows11-arm64.box"
 }
 
-# Pinned UTM guest tools (https://getutm.app/downloads/utm-guest-tools-latest.iso redirects here)
-variable "guest_tools_url" {
-  type    = string
-  default = "https://github.com/utmapp/qemu/releases/download/v10.0.2-utm/utm-guest-tools-0.1.271.iso"
-}
-
-variable "guest_tools_sha256" {
-  type    = string
-  default = "65b6a69b392ee01dd314c10f3dad9ebbf9c4160be43f5f0dd6bb715944d9095b"
+# UTM guest tools installer (VirtIO drivers for Windows ARM64), extracted by ../Makefile
+variable "guest_tools_exe" {
+  type = string
 }
 
 source "utm-iso" "windows11" {
@@ -67,20 +61,22 @@ source "utm-iso" "windows11" {
   iso_url      = var.iso_path
   iso_checksum = "sha256:${var.iso_sha256}"
 
-  # Second disc with the answer file and first-logon script (Setup scans all drives)
+  # Second disc with the answer file, the first-logon script and the guest tools installer
+  # (Setup scans the root of every drive for Autounattend.xml)
   cd_files = [
     "${path.root}/answer/Autounattend.xml",
     "${path.root}/files/bootstrap.ps1",
+    var.guest_tools_exe,
   ]
-  # UTM guest tools disc: VirtIO drivers for Windows ARM64, installed by bootstrap.ps1
-  guest_additions_mode   = "attach"
-  guest_additions_url    = var.guest_tools_url
-  guest_additions_sha256 = var.guest_tools_sha256
+  # Do not attach the UTM guest tools ISO: it has its own Autounattend.xml at the root, which
+  # Setup may pick instead of ours (it then stops at interactive keyboard/product key pages)
+  guest_additions_mode = "disable"
 
-  # Answer the "Press any key to boot from CD or DVD" prompt over VNC. It shows for ~5 s at a
-  # point that depends on firmware timing, so keep pressing space for 40 s.
+  # Answer the "Press any key to boot from CD or DVD" prompt over VNC. It shows ~6-10 s after
+  # power-on and Setup appears at ~20 s. Use the down arrow, not space: presses that land in
+  # Setup must not activate anything (space clicked "Cancel" and the "Support" link).
   boot_wait    = "1s"
-  boot_command = [join("", [for i in range(40) : "<spacebar><wait1>"])]
+  boot_command = [join("", [for i in range(20) : "<down><wait1>"])]
 
   communicator   = "winrm"
   winrm_username = "vagrant"
@@ -103,7 +99,11 @@ build {
     scripts = ["${path.root}/scripts/configure.ps1"]
   }
 
-  provisioner "windows-restart" {}
+  # The first reboot after setup can take several minutes (pending servicing work), and WinRM
+  # only comes back after its delayed start
+  provisioner "windows-restart" {
+    restart_timeout = "30m"
+  }
 
   post-processor "utm-vagrant" {
     output               = var.box_output

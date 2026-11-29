@@ -4,7 +4,7 @@
   English UI, Spanish keyboard, local account vagrant/vagrant (Vagrant convention).
   Reference: https://learn.microsoft.com/windows-hardware/customize/desktop/unattend/
   Drivers (VirtIO network etc.) are installed after first logon by bootstrap.ps1
-  from the UTM guest tools ISO, so no drive letters are hardcoded here.
+  with the UTM guest tools installer from this same disc, so no drive letters are hardcoded.
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
     <settings pass="windowsPE">

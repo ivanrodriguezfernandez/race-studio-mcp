@@ -14,8 +14,16 @@ PLUGIN_COMMIT := fccda3be64189b5c057f6076184be7906475a1f2
 export PACKER_PLUGIN_PATH := $(CURDIR)/.packer-plugins
 PLUGIN        := $(PACKER_PLUGIN_PATH)/.installed-$(PLUGIN_COMMIT)
 
-# Keep Packer's download cache (guest tools ISO) inside the project
+# Keep Packer's cache inside the project
 export PACKER_CACHE_DIR := $(CURDIR)/cache/packer
+
+# UTM guest tools (VirtIO drivers for Windows ARM64). Only the installer is used: the ISO also
+# carries an Autounattend.xml that would shadow ours if the ISO were attached to the VM.
+# (https://getutm.app/downloads/utm-guest-tools-latest.iso redirects to this release)
+GUEST_TOOLS_VERSION := 0.1.271
+GUEST_TOOLS_URL     := https://github.com/utmapp/qemu/releases/download/v10.0.2-utm/utm-guest-tools-$(GUEST_TOOLS_VERSION).iso
+GUEST_TOOLS_SHA256  := 65b6a69b392ee01dd314c10f3dad9ebbf9c4160be43f5f0dd6bb715944d9095b
+GUEST_TOOLS_EXE     := cache/utm-guest-tools-$(GUEST_TOOLS_VERSION).exe
 
 # Extra flags for packer build, e.g. PACKER_FLAGS=-on-error=abort keeps a failed VM for inspection
 PACKER_FLAGS ?=
@@ -40,11 +48,19 @@ $(PLUGIN):
 	scripts/build-packer-plugin.sh "$(PLUGIN_COMMIT)"
 	touch "$@"
 
+$(GUEST_TOOLS_EXE):
+	mkdir -p cache
+	curl -fsSL -o "$@.iso" "$(GUEST_TOOLS_URL)"
+	echo "$(GUEST_TOOLS_SHA256)  $@.iso" | shasum -a 256 -c -
+	bsdtar -xOf "$@.iso" "$(notdir $@)" > "$@.tmp" && mv "$@.tmp" "$@"
+	rm "$@.iso"
+
 box: $(BOX)
 
-$(BOX): $(ISO) $(PLUGIN) $(BOX_SRC)
+$(BOX): $(ISO) $(PLUGIN) $(GUEST_TOOLS_EXE) $(BOX_SRC)
 	cd packer && packer build -force $(PACKER_FLAGS) \
-		-var iso_path="../$(ISO)" -var iso_sha256="$(ISO_SHA256)" -var box_output="../$(BOX)" .
+		-var iso_path="../$(ISO)" -var iso_sha256="$(ISO_SHA256)" \
+		-var guest_tools_exe="../$(GUEST_TOOLS_EXE)" -var box_output="../$(BOX)" .
 	# a rebuilt box must replace the one Vagrant already imported
 	vagrant box remove rs3/windows11-arm64 --all --force 2>/dev/null || true
 
