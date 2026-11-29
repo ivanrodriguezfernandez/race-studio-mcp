@@ -41,8 +41,10 @@ Nothing large is committed: the ISO, the box, downloaded installers and the plug
 On the first build macOS asks to let the terminal control UTM: allow it. A UTM window shows the
 installation; leave it alone (Packer types the "press any key to boot" keystroke over VNC).
 
-If `vagrant up` stops with `UTM got an error: Connection is invalid. (-609)` right after "Booting VM",
-run it again: UTM sometimes drops an AppleScript call while it is starting the VM.
+<img src="../docs/images/windows-unattended-install.png" alt="Windows 11 installing unattended during make box" width="480">
+
+`make up` runs `vagrant up` a second time if the first one stops with `UTM got an error: Connection is
+invalid. (-609)` right after "Booting VM": UTM sometimes drops an AppleScript call while starting the VM.
 
 To see what a build is doing, `scripts/vnc-screenshot.py <port> out.png` saves the VM console (the VNC
 port is in the Packer log: "Found available VNC port"). Add `PACKER_FLAGS=-on-error=abort` to `make box`
@@ -53,6 +55,11 @@ to keep a failed build VM for inspection.
 - Open the VM window from UTM, or connect over RDP to `localhost:53389` (user `vagrant`, password `vagrant`).
 - Copy more files in: `vagrant upload <file> "C:/Users/vagrant/Documents/RS3 samples/"`.
 - Run commands: `vagrant winrm -c "Get-ChildItem 'C:/Users/vagrant/Documents/RS3 samples'"`.
+- Drive Race Studio 3 from the Mac (screenshots, clicks, text): [tools/](tools/README.md).
+
+Configurations from `../samples` can be imported from Race Studio 3's configuration page (Import):
+
+![A configuration imported in Race Studio 3](../docs/images/rs3-configurations.png)
 
 ## Pinned versions
 
