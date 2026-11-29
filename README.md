@@ -25,15 +25,33 @@ It reads configurations only; it does not change them or talk to the device.
 
 ## Install in Claude Desktop (recommended)
 
-1. Download `race-studio-mcp-<version>.mcpb` from the
+The server is packaged as a Claude Desktop extension (`.mcpb` file): no Python, terminal or config files
+needed.
+
+1. **Download** `race-studio-mcp-<version>.mcpb` from the
    [latest release](https://github.com/ivanrodriguezfernandez/race-studio-mcp/releases/latest).
-2. Double-click it (or drag it onto Claude Desktop's *Settings → Extensions*) and click *Install*.
+2. **Open it with Claude Desktop**, either way:
+   - double-click the file, or drag it into the Claude Desktop window;
+   - or in Claude Desktop go to *Settings → Extensions → Advanced settings → Install Extension…* and pick the
+     file (in newer versions: *Settings → Desktop app → Extensions → Manage*).
+3. **Review and click *Install***. The *Folders with exported configurations* setting is optional: Race
+   Studio 3's own configurations are found automatically; add folders only if you keep `.zconf2` files
+   elsewhere. You can change it later in the extension's settings.
+4. **Wait for the first start**: the first time, Claude Desktop downloads Python and the dependencies (about a
+   minute; needs internet). Later starts are immediate.
+5. **Check it works**: start a new chat and ask *"List my Race Studio 3 configurations"*.
 
-That's it: Claude Desktop installs Python and everything else the first time it starts the extension, which
-takes a minute. Race Studio 3's configurations are found automatically. In the extension settings you can
-also pick folders where you keep exported `.zconf2` files.
+To **update**, install the `.mcpb` of a newer release the same way. To **uninstall**, remove it from
+*Settings → Extensions*.
 
-To update, install the `.mcpb` of a newer release the same way.
+If it does not work:
+
+- Update Claude Desktop and restart it.
+- If the install window closes without installing anything, that is a known issue of some Windows builds of
+  Claude Desktop ([mcpb#281](https://github.com/modelcontextprotocol/mcpb/issues/281)). The reporter got it
+  working by extracting the `.mcpb` (it is a zip file) and installing the folder as an unpacked extension,
+  from the same *Advanced settings* section. Or use the manual install below.
+- Official help: [Getting started with local MCP servers on Claude Desktop](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
 
 ## Install manually (Claude Code, or without the extension)
 
